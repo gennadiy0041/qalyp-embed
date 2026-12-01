@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Пример встраивания Qalyp</title>
+<style>
+  :root{color-scheme:light}
+  body{margin:0;font:16px/1.5 system-ui,"Segoe UI",Arial,sans-serif;color:#1b2430;background:#f4f6fa}
+  header{background:#22304a;color:#fff;padding:14px 20px}
+  header b{font-size:18px} header small{display:block;opacity:.8}
+  main{max-width:1200px;margin:0 auto;padding:20px;display:grid;gap:16px}
+  section{background:#fff;border:1px solid #d9e0ea;border-radius:10px;padding:16px 18px}
+  h1{font-size:20px;margin:0 0 8px} h2{font-size:17px;margin:0 0 8px}
+  label{display:block;font-weight:600;margin:10px 0 4px}
+  input,select,button{font:inherit;padding:8px 10px;border:1px solid #b9c4d4;border-radius:8px;background:#fff}
+  button{background:#2e47c4;color:#fff;border-color:#2e47c4;cursor:pointer} button[disabled]{opacity:.5;cursor:default}
+  button.ghost{background:#fff;color:#2e47c4}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+  .kpi{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px} .kpi div{background:#f1f3f8;border-radius:8px;padding:8px 12px;min-width:120px} .kpi b{display:block;font-size:20px}
+  pre{background:#101828;color:#e6edf7;padding:12px;border-radius:8px;overflow:auto;max-height:340px;font:13px/1.45 ui-monospace,Consolas,monospace;margin:0}
+  .err{color:#b5322a} .ok{color:#24703f} .muted{color:#4e5a6b}
+  #qalyp{border:1px solid #d9e0ea;border-radius:10px;overflow:hidden;background:#fff}
+</style>
+</head>
+<body>
+<header><b>Страница задания (пример)</b><small>Так может выглядеть место сдачи работы в вашей системе. Код — в этом файле, 60 строк.</small></header>
+<main>
+  <section>
+    <h1>1. Студент выбирает файл на вашей странице</h1>
+    <div class="row">
+      <div><label for="base">Сервер Qalyp</label><input id="base" size="34" value="https://qalyp.up.railway.app"></div>
+      <div><label for="profile">Правила</label>
+        <select id="profile"><option value="">выбрать в окне</option></select></div>
+      <div><label for="org">Кафедра (адрес)</label><input id="org" size="14" placeholder="если есть код" autocomplete="off"></div>
+      <div><label for="code">Код (если выдан)</label><input id="code" size="16" placeholder="QLS-XXXX-XXXX" autocomplete="off"></div>
+      <button id="open" class="ghost">Открыть окно Qalyp</button>
+    </div>
+    <label for="file">Работа .docx</label>
+    <div class="row"><input id="file" type="file" accept=".docx"><button id="check" disabled>Проверить</button><button id="fix" class="ghost" disabled>Исправить оформление</button></div>
+    <p id="status" class="muted" role="status">Нажмите «Открыть окно Qalyp».</p>
+    <div class="kpi" id="kpi" hidden>
+      <div><b id="kErr">–</b>ошибок оформления</div><div><b id="kWarn">–</b>предупреждений</div>
+      <div><b id="kLaw">–</b>норм права найдено</div><div><b id="kRefs">–</b>источников</div><div><b id="kSha">–</b>отпечаток файла</div>
+    </div>
+    <p id="save" class="ok" hidden></p>
+  </section>
+  <section><h2>2. Окно Qalyp внутри вашей страницы</h2><div id="qalyp"><p class="muted" style="padding:16px">Окно появится здесь.</p></div></section>
+  <section><h2>3. Что получила ваша страница</h2><p class="muted">Этот JSON можно сохранить рядом с заданием: в нём нет текста работы, кроме коротких мест замечаний. ФИО и файл Qalyp не получает.</p><pre id="json">—</pre></section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let q = null, lib = null;
+
+function status(text, cls) { $("status").textContent = text; $("status").className = cls || "muted"; }
+// библиотека грузится с сервера Qalyp: версия окна и библиотеки всегда совпадают
+function loadLib(base) {
+  if (lib === base) return Promise.resolve();
+  return new Promise((ok, no) => {
+    const s = document.createElement("script");
+    s.src = base + "/embed.js"; s.onload = () => { lib = base; ok(); }; s.onerror = () => no(new Error("Не загрузился " + s.src));
+    document.head.appendChild(s);
+  });
+}
+function show(r) {
+  if (!r) return;
+  $("kpi").hidden = false;
+  $("kErr").textContent = r.format.errors; $("kWarn").textContent = r.format.warnings;
+  $("kLaw").textContent = r.law.found + (r.law.status === "done" ? ` (красных ${r.law.red})` : "");
+  $("kRefs").textContent = r.sources.total; $("kSha").textContent = r.file.sha256.slice(0, 8);
+  $("json").textContent = JSON.stringify(r, null, 1);
+  $("fix").disabled = false;
+}
+$("open").onclick = async () => {
+  const base = $("base").value.trim().replace(/\/+$/, "");
+  try {
+    status("Загружаю окно…");
+    await loadLib(base);
+    if (q) q.destroy();
+    $("qalyp").textContent = "";
+    q = Qalyp.mount("#qalyp", { base, org: $("org").value.trim() || undefined, code: $("code").value.trim() || undefined });
+    q.on("result", show);
+    q.on("file", ({ name, file }) => {                 // исправленный файл: здесь ваша страница прикрепляет его к заданию
+      $("save").hidden = false; $("save").textContent = `Получен исправленный файл «${name}», ${Math.round(file.byteLength / 1024)} КБ: его можно отправить в вашу систему.`;
+    });
+    const info = await q.ready;
+    const sel = $("profile"), was = sel.value;
+    sel.textContent = "";
+    sel.append(new Option("выбрать в окне", ""), ...info.profiles.map((p) => new Option(`${p.name} · ${p.year}`, p.id)));
+    sel.value = was;
+    $("check").disabled = false;
+    status("Окно готово. Выберите .docx и нажмите «Проверить».", "ok");
+  } catch (e) { status(e.message, "err"); }
+};
+$("check").onclick = async () => {
+  const f = $("file").files[0];
+  if (!f) return status("Сначала выберите файл .docx.", "err");
+  try {
+    status("Проверяю в браузере…");
+    const r = await q.check(f, { profile: $("profile").value || undefined });
+    show(r);
+    status(`Готово: ошибок ${r.format.errors}, предупреждений ${r.format.warnings}. Правила: ${r.profile.name}.` + (r.profile.undecided.length ? ` Не проверялось (в документе два значения): ${r.profile.undecided.join(", ")}.` : ""), "ok");
+  } catch (e) { status(e.message, "err"); }
+};
+$("fix").onclick = async () => { try { status("Исправляю…"); const r = await q.fix(); status(`Исправлено пунктов: ${r.done}.`, "ok"); } catch (e) { status(e.message, "err"); } };
+</script>
+</body>
+</html>
